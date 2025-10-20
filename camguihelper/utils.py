@@ -35,11 +35,12 @@ import os
 import datetime
 import re
 
-class UserInterrupt(Exception):
-    """
-    打断 callback 所用的 exception
-    """
-    pass
+# class UserInterrupt(Exception):
+#     """
+#     打断 callback 所用的 exception
+#     """
+#     pass
+
 class MyPath(Path):
     def is_readable(self):
         return os.access(self, os.R_OK)
@@ -78,7 +79,7 @@ def _mk_save_tree_from_root_to_day(root_dir : MyPath) -> MyPath:
         dpath_day = root_dir / year_str / month_str / day_str
         return dpath_day
     else: 
-        raise UserInterrupt
+        raise UserWarning
 
 def find_newest_daypath_in_save_tree(root_dir : MyPath)-> MyPath:
     """
@@ -86,14 +87,14 @@ def find_newest_daypath_in_save_tree(root_dir : MyPath)-> MyPath:
     e.g. 'root/2025/五月/20/'
     按照最新年, 月, 日的次序找到的 save tree 不完整
     比如只有 root/2025/五月/ (空月份文件夹) 或者 root/2025/ (空年份文件夹)
-    则抛出 UserInterrupt.
+    则抛出 UserWarning.
     因为自动创建的 save tree 不会出现这种缺失, 因此需要 explicitly 让用户知道有奇怪的情况
     """
     ### 开始 redundant check
     if not root_dir.exists():
-        raise UserInterrupt("没有找到 session dir, 请检查 Z 盘是否连接")
+        raise UserWarning("没有找到 session dir, 请检查 Z 盘是否连接")
     if not root_dir.is_writable():
-        raise UserInterrupt("目标路径不可写")
+        raise UserWarning("目标路径不可写")
     ### find latest year dpath
     year_pattern = r"2\d{3}$" # A105 不可能存活到 3000 年
     def _year_sorter(dpath: MyPath):
@@ -103,10 +104,10 @@ def find_newest_daypath_in_save_tree(root_dir : MyPath)-> MyPath:
             return -1 # 其他我不关心的东西都排最前面
     lst_year_dirs = sorted(list(root_dir.iterdir()), key= _year_sorter)
     if not lst_year_dirs:
-        raise UserInterrupt("异常: 帧数据路径是空的")
+        raise UserWarning("异常: 帧数据路径是空的")
     dpath_year = lst_year_dirs[-1]
     if not re.match(year_pattern, dpath_year.name):
-        raise UserInterrupt("异常: 帧数据路径中没有任何文件夹")
+        raise UserWarning("异常: 帧数据路径中没有任何文件夹")
     ### find latest month dpath
     month_sort_dict = dict()
     for key, val in month_dict.items():
@@ -118,10 +119,10 @@ def find_newest_daypath_in_save_tree(root_dir : MyPath)-> MyPath:
             return -1
     lst_month_dirs = sorted(list(dpath_year.iterdir()), key= _month_sorter)
     if not lst_month_dirs:
-        raise UserInterrupt("异常: 当年文件夹是空的")
+        raise UserWarning("异常: 当年文件夹是空的")
     dpath_month = lst_month_dirs[-1]
     if dpath_month.name not in month_sort_dict:
-        raise UserInterrupt("异常: 当年文件夹中没有任何月份文件夹")
+        raise UserWarning("异常: 当年文件夹中没有任何月份文件夹")
     ### find latest day dpath
     day_pattern = r"^\d{2}$"
     def _day_sorter(dpath: MyPath):
@@ -131,10 +132,10 @@ def find_newest_daypath_in_save_tree(root_dir : MyPath)-> MyPath:
             return -1
     lst_day_dirs = sorted(list(dpath_month.iterdir()), key= _day_sorter)
     if not lst_day_dirs:
-        raise UserInterrupt("异常: 当月文件夹是空的")
+        raise UserWarning("异常: 当月文件夹是空的")
     dpath_day = lst_day_dirs[-1]
     if not re.match(day_pattern, dpath_day.name):
-        raise UserInterrupt("异常: 当月文件夹中没有任何日期文件夹")
+        raise UserWarning("异常: 当月文件夹中没有任何日期文件夹")
     return dpath_day
 
 def find_latest_sesframes_folder() ->MyPath:
@@ -148,10 +149,10 @@ def find_latest_sesframes_folder() ->MyPath:
             return -1
     lst_ses_dirs = sorted(list(dpath_day.iterdir()), key= _session_sorter)
     if not lst_ses_dirs:
-        raise UserInterrupt("异常: 帧数据 save tree 中最新日期的文件夹是空的")
+        raise UserWarning("异常: 帧数据 save tree 中最新日期的文件夹是空的")
     dpath_ses = lst_ses_dirs[-1]
     if not re.match(session_pattern, dpath_ses.name):
-        raise UserInterrupt("异常: 帧数据 save tree 中最新日期的文件夹中没有任何 session 编号文件夹")
+        raise UserWarning("异常: 帧数据 save tree 中最新日期的文件夹中没有任何 session 编号文件夹")
     return dpath_ses
 
 def mkdir_session_frames() -> str:
@@ -170,7 +171,7 @@ def mkdir_session_frames() -> str:
             dpath_newest_ses = find_latest_sesframes_folder()
             ses_num_latest = int(dpath_newest_ses.name)
             new_ses_str = str(ses_num_latest + 1).zfill(4)
-        except UserInterrupt:
+        except UserWarning:
             push_exception('创建 session 文件夹时发现异常')
             new_ses_str = '0001'
             extra_confirm = True

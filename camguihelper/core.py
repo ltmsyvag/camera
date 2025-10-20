@@ -3,6 +3,7 @@ camgui 相关的帮助函数
 """
 #%%
 camgui_ver = '1.3'
+from multiprocessing.connection import Listener
 import pandas as pd
 from itertools import cycle
 from collections import namedtuple, deque
@@ -33,7 +34,7 @@ import numpy as np
 import threading
 import colorsys
 import tifffile
-from .utils import MyPath, UserInterrupt, camgui_params_root, _mk_save_tree_from_root_to_day, find_latest_sesframes_folder, find_newest_daypath_in_save_tree
+from .utils import MyPath, camgui_params_root, _mk_save_tree_from_root_to_day, find_latest_sesframes_folder, find_newest_daypath_in_save_tree
 import dearpygui.dearpygui as dpg
 # import platform
 import uuid
@@ -134,7 +135,7 @@ class FrameDeck(list):
             size = mbsize_int_frames + mbsize_float_frames
         else:
             size = 0
-        return  f"已绘制: {len_deck} 帧 ({size:.2f} MB); 缓存中: {_local_buffer.qsize()} 帧"
+        return  f"已绘制: {len_deck} 帧 ({size:.2f} MB); 缓存中: {_local_buffer_for_plotting.qsize()} 帧"
     @staticmethod
     def _make_savename_stub():
         """
@@ -151,7 +152,7 @@ class FrameDeck(list):
             return fpath_stub
         else:
             push_log("输入的路径有问题", is_error=True)
-            raise UserInterrupt # 人工阻止后续程序运行. 因为 cb 是单独的线程, 所以 gui 不会崩
+            raise UserWarning # 人工阻止后续程序运行. 因为 cb 是单独的线程, 所以 gui 不会崩
     def append(self, frame: np.ndarray):
         """
         append a new frame to int & float decks
@@ -211,7 +212,7 @@ class FrameDeck(list):
                 push_log('没有任何已绘制的帧可供保存', is_error=True)
     def _find_lastest_sesframes_folder_and_save_frame(self)-> str:
         with self.lock:
-            dpath_ses = find_latest_sesframes_folder() # produces UserInterrupt if folder seeking fails
+            dpath_ses = find_latest_sesframes_folder() # produces UserWarning if folder seeking fails
             str_ses = str(dpath_ses.name)
             now = datetime.now()
             timestamp: str = now.strftime("%Y-%m-%d-%H-%M-%S-") + f"{now.microsecond//1000:03d}"
@@ -221,7 +222,7 @@ class FrameDeck(list):
                 return str_ses
             except Exception:
                 push_exception("当前帧保存失败")
-                raise UserInterrupt
+                raise UserWarning
     def clear_deck(self)->None:
         """
         - clear int & float decks
@@ -239,8 +240,8 @@ class FrameDeck(list):
             self.cid = None
             self.frame_avg = None
             self.seslabel_deck = []
-            while not _local_buffer.empty():
-                _local_buffer.get()
+            while not _local_buffer_for_plotting.empty():
+                _local_buffer_for_plotting.get()
             dpg.set_value("frame deck display", self.memory_report())
             dpg.set_item_label("cid indicator", "N/A")
             lst1, lst2, _ = self.get_all_maptags()
@@ -417,7 +418,7 @@ class FrameDeck(list):
             try:
                 str_ses = self._find_lastest_sesframes_folder_and_save_frame()
                 self.seslabel_deck.append(str_ses)
-            except UserInterrupt:
+            except UserWarning:
                 self.seslabel_deck.append('未保存!')
         else:
             self.seslabel_deck.append('未保存!')
@@ -837,11 +838,11 @@ def find_latest_camguiparams_json() ->MyPath:
     lst_jsons = sorted(list(dpath_day.iterdir()), key= _camgui_json_sorter)
     if not lst_jsons:
         # push_log("异常: 最新日期的 camgui json 文件夹是空的", is_error=True)
-        raise UserInterrupt('异常: 最新日期的 camgui json 文件夹是空的')
+        raise UserWarning('异常: 最新日期的 camgui json 文件夹是空的')
     fpath_newest_json = lst_jsons[-1]
     if not re.match(json_pattern, fpath_newest_json.name):
         # push_log("异常: camgui json save tree 最新日期文件夹中没有任何 json 文件", is_error=True)
-        raise UserInterrupt('异常: camgui json save tree 最新日期文件夹中没有任何 json 文件')
+        raise UserWarning('异常: camgui json save tree 最新日期文件夹中没有任何 json 文件')
     return fpath_newest_json
 
 def _dummy_feed_awg(frame):
@@ -871,8 +872,8 @@ def return_time_consumption(func: callable):
 
 feed_AWG = return_time_consumption(feed_AWG)
 
-def make_rearr_predicates_cycle():
-    return cycle([int(e) for e in dpg.get_value('rearr_predicates_seq')])
+def make_rearr_predicates_cycle(tagTxtFld: int | str) -> cycle:
+    return cycle([int(e) for e in dpg.get_value(tagTxtFld)])
 def st_workerf_flagged_do_all(
     cam: DCAM.DCAM.DCAMCamera,
     flag: threading.Event,
@@ -890,7 +891,7 @@ def st_workerf_flagged_do_all(
     cam.start_acquisition(mode="sequence", nframes=100)
     awg_is_on = dpg.get_item_user_data("AWG toggle")["is on"] 
     awg_params = collect_awg_params()
-    reaar_predicates_gen = make_rearr_predicates_cycle()
+    reaar_predicates_gen = make_rearr_predicates_cycle('rearr_predicates_seq')
     while flag.is_set():
         try:
             cam.wait_for_frame(timeout=0.2)
@@ -921,7 +922,8 @@ def _dummy_st_workerf_flagged_do_all(
 
 #### objects for dual thread approach
 _mt_dummy_remote_buffer = queue.Queue(maxsize=500) # 假相机 buffer, 双线程方案
-_local_buffer = queue.SimpleQueue() # 双进程和双线程通用
+_local_buffer_for_plotting = queue.SimpleQueue() # 双进程和双线程通用
+_local_buffer_for_processing = queue.SimpleQueue()
 def _workerf_dummy_remote_buffer_feeder(
         q: queue.Queue = _mt_dummy_remote_buffer)-> None:
     """
@@ -942,7 +944,7 @@ def _workerf_dummy_remote_buffer_feeder(
 def _dummy_mt_producerf_polling_do_snag_rearrange_deposit(
         flag: threading.Event,
         q: queue.Queue = _mt_dummy_remote_buffer,
-        qlocal: queue.SimpleQueue = _local_buffer,
+        qlocal: queue.SimpleQueue = _local_buffer_for_plotting,
         )->None:
     """
     假 producer
@@ -960,7 +962,7 @@ def _dummy_mt_producerf_polling_do_snag_rearrange_deposit(
 
 def consumerf_local_buffer(
         frame_deck: FrameDeck,
-        qlocal: queue.SimpleQueue = _local_buffer, 
+        qlocal: queue.SimpleQueue = _local_buffer_for_plotting, 
         )->None:
     """
     consumer (双线程和双进程通用)
@@ -979,18 +981,25 @@ def mt_producerf_polling_do_snag_rearrange_deposit(
         cam: DCAM.DCAM.DCAMCamera,
         flag: threading.Event,
         controller : DDSRampController, # type is DDSRampController, not hinted because it acts funny on macOS
-        local_buffer: queue.SimpleQueue = _local_buffer,
+        local_buffer_for_plotting: queue.SimpleQueue = _local_buffer_for_plotting,
+        buffer_for_hungary: queue.SimpleQueue = _local_buffer_for_processing,
         )->None:
     """
     双线程 producer,
     从 camera 中取 frame, 放入 local buffer
     polling a flag, flag clear 时, 投毒, 终止
     """
-    cam.set_trigger_mode("ext")
-    cam.start_acquisition(mode="sequence", nframes=100)
-    awg_is_on = dpg.get_item_user_data("AWG toggle")["is on"] 
+    cam.set_trigger_mode('ext')
+    cam.start_acquisition(mode='sequence', nframes=100)
+    awg_is_on = dpg.get_item_user_data('AWG toggle')['is on']
     awg_params = collect_awg_params()
-    rearr_predicates_gen = make_rearr_predicates_cycle()
+    rearr_predicates_gen = make_rearr_predicates_cycle('rearr_predicates_seq')
+
+    hungary_is_on = dpg.get_item_user_data('Hungary toggle')['is on']
+    hungary_rearr_predicates_gen = make_rearr_predicates_cycle('hungary_rearr_predicates_seq')
+    while not buffer_for_hungary.empty():
+        buffer_for_hungary.get() # 清空匈牙利重排 buffer, 以防上次采集残留数据影响本次采集
+    
     while flag.is_set():
         try:
             cam.wait_for_frame(timeout=0.2)
@@ -1003,10 +1012,15 @@ def mt_producerf_polling_do_snag_rearrange_deposit(
                 push_log(f"重排前序计算耗时 {time_consumption:.3f} ms")
             else:
                 push_log('跳过重排')
-        local_buffer.put(this_frame)
+        elif hungary_is_on:
+            if next(hungary_rearr_predicates_gen):
+                buffer_for_hungary.put(this_frame)
+            else:
+                push_log('跳过匈牙利重排')
+        local_buffer_for_plotting.put(this_frame)
     cam.stop_acquisition()
     cam.set_trigger_mode("int")
-    local_buffer.put(None) # poison pill    
+    local_buffer_for_plotting.put(None) # poison pill    
 
 ### dual processes approach 需要的 objects:
 def _mp_workerf_dummy_remote_buffer_feeder(
@@ -1095,7 +1109,7 @@ def mp_passerf(
         conn_data: multiprocessing.connection.Connection,
         conn_sig: multiprocessing.connection.Connection,
         awg_is_on: bool,
-        q: queue.SimpleQueue = _local_buffer):
+        q: queue.SimpleQueue = _local_buffer_for_plotting):
     while True:
         this_frame = conn_data.recv()
         if awg_is_on:
@@ -1105,6 +1119,33 @@ def mp_passerf(
         if this_frame is None:
             conn_data.close()
             break
+
+def dummy_hungary_processing(frame, conn: multiprocessing.connection.Connection) -> None:
+    """
+    从 local buffer 中获取 frame,
+    计算后将所有的相图通过 listener connection 传给 artiq client
+    """
+    ...
+
+def listenerf_do_acceptclient_passmasks(
+        flag: threading.Event,
+        frameq: queue.SimpleQueue = _local_buffer_for_processing
+        ) -> None:
+    while flag.is_set():
+        with Listener(address= ('localhost', 1888)) as listener:
+            listener._listener._socket.settimeout(0.2)
+            try:
+                with listener.accept() as conn:
+                    push_log('artiq client connected')
+                    while not conn.poll(): # 如果 artiq client 断开连接, 则 poll 返回 True, 否则返回 False (假设 artiq client 完全单向静默, 不向 server 发出任何信息. 这部分显然未来需要改进, 考虑 client 发信息的情况)
+                        try:
+                            this_frame = frameq.get(timeout = 0.2)
+                        except TimeoutError:
+                            continue
+                        dummy_hungary_processing(this_frame, conn)
+                push_log('artiq client disconnected')
+            except TimeoutError:
+                continue
 
 def _log(sender, app_data, user_data):
     """
@@ -1212,13 +1253,13 @@ def push_log(*args, **kwargs):
     else:
         dpg.set_frame_callback(3, lambda: _push_log(*args, **kwargs))
 
-def push_exception(user_msg: str=""):
+def push_exception(user_msg: str=''):
     """
     在 camgui log window 中显示 traceback 的 exception
     """
     # traceback.print_exc() # for REPL review
     push_log(user_msg 
-             + "\n" 
+             + '\n'
              + traceback.format_exc(), is_error=True)
 
 CamguiParams = namedtuple(typename='CamguiParams',
@@ -1278,7 +1319,7 @@ def save_camgui_json_to_savetree():
             fpath_newest_json = find_latest_camguiparams_json()
             json_num_latest = int((fpath_newest_json.name[2:])[:-5]) #掐头去尾, 从 e.g. CA100.json 得到 100
             new_str_json = 'CA' + str(json_num_latest + 1) + '.json'
-        except UserInterrupt:
+        except UserWarning:
             push_exception('保存 camgui json 文件时发现异常')
             new_str_json = 'CA1.json'
             extra_confirm = True

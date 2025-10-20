@@ -11,7 +11,7 @@ from camguihelper import (
     FrameDeck, DupeMap, st_workerf_flagged_do_all, collect_awg_params, gui_open_awg,
     mt_producerf_polling_do_snag_rearrange_deposit,
     mp_producerf_polling_do_snag_rearrange_send, mp_passerf, consumerf_local_buffer,
-    push_exception, push_log, save_camgui_json_to_savetree, camgui_ver)
+    listenerf_do_acceptclient_passmasks, push_exception, push_log, save_camgui_json_to_savetree, camgui_ver)
 from pylablib.devices import DCAM
 if __name__ == '__main__':
     import numpy as np
@@ -166,7 +166,7 @@ repo: https://github.com/ltmsyvag/camera
                         })
                 @toggle_state_and_enable(
                         'expo and roi fields', togCam, mItemLoadJson,
-                        'awg panel',
+                        'awg panel', 'hungary panel',
                         'target array binary text input', menuConcurrency,
                         on_and_enable= False)
                 def _toggle_acq_cb_(sender, _, user_data):
@@ -436,16 +436,16 @@ repo: https://github.com/ltmsyvag/camera
                     with dpg.theme_component(dpg.mvChildWindow):
                         dpg.add_theme_color(dpg.mvThemeCol_ChildBg, (0,0,0))
                 dpg.bind_item_theme(winLog, _thmBlackBG)
-            with dpg.child_window(label = 'awg panel'):
-                with dpg.group(tag = 'awg panel'):
+            with dpg.child_window(label = 'awg panel', width = 200):
+                with dpg.group(tag = 'awg panel') as grpAwg:
                     togAwg = dpg.add_button(tag = 'AWG toggle',
-                        width=150, height=40, user_data={
+                        width=160, height=40, user_data={
                             'is on' : False, 
-                            'off label' : 'AWG 已关闭',
-                            'on label' : 'AWG 已开启',
+                            'off label' : '普通重排已关闭',
+                            'on label' : '普通重排待命中',
                             })
                     dpg.bind_item_font(togAwg, large_font)
-                    @toggle_state_and_enable()
+                    @toggle_state_and_enable('hungary panel', on_and_enable = False)
                     def awg_toggle_cb(_,__,user_data):
                         global raw_card, controller
                         state = user_data['is on']
@@ -503,16 +503,57 @@ repo: https://github.com/ltmsyvag/camera
                     with dpg.tooltip(dpg.last_item(), **ttpkwargs): dpg.add_text("决定了扫频的曲线形式")
                     dpg.add_spacer(height=_spcheight)
                     dpg.add_button(label='设置目标阵列', callback = factory_show_and_focus_win(winTgtArr))
-                    dpg.add_input_text(label = '重排执行序列', tag='rearr_predicates_seq',width = _width, default_value = '1')
+                    _txtFld = dpg.add_input_text(label = '重排执行序列', tag='rearr_predicates_seq',width = _width, default_value = '1')
+                    with dpg.tooltip(dpg.last_item(), **ttpkwargs): dpg.add_text('只能输入 1 和 0 的序列， 1/0 表示是/否执行重排，序列遍历结束后从头开始循环') 
+                    def rearr_seq_txtfld_autocorrection(txtFld)->None:
+                        s = dpg.get_value(txtFld)
+                        if (not set(s)<={'0','1'}) or s=='': # 序列只能包含 0 和 1， 且序列不能为空
+                            push_log('重排执行序列只能包含 0 和 1（已强制改为 "1"）', is_error=True)
+                            dpg.set_value(txtFld, '1')
+                    with dpg.item_handler_registry() as _ihrUpdateRearrSeqOnLeave:
+                        dpg.add_item_deactivated_after_edit_handler(callback=lambda *cbargs: rearr_seq_txtfld_autocorrection(_txtFld))
+                    dpg.bind_item_handler_registry(_txtFld, _ihrUpdateRearrSeqOnLeave)
+            with dpg.child_window(label = 'hungary panel'):
+                with dpg.group(tag = 'hungary panel'):
+                    togHungary = dpg.add_button(tag = 'hungary toggle',
+                        width=160, height=40, 
+                        user_data={
+                            'is on' : False, 
+                            'off label' : '匈牙利重排已关闭',
+                            'on label' : '匈牙利重排待命中',
+                            'listener thread flag' : threading.Event(),
+                        }
+                            )
+                    dpg.bind_item_font(togHungary, large_font)
+                    @toggle_state_and_enable(grpAwg, on_and_enable=False)
+                    def _hungary_toggle_cb(_,__,user_data):
+                        state = user_data['is on']
+                        next_state = not state
+                        flag = user_data['listener thread flag']
+                        if next_state:
+                            t_listener = threading.Thread(
+                                target = listenerf_do_acceptclient_passmasks,
+                                args = (flag,))
+                            user_data['listner thread'] = t_listener
+                            flag.set()
+                            t_listener.start()
+                        else:
+                            t_listener = user_data['listner thread']
+                            flag.clear()
+                            t_listener.join()
+                    dpg.set_item_callback(togHungary, _hungary_toggle_cb)
+                    dpg.add_separator()
+                    _taglabel = '目标位点图'
+                    dpg.add_input_text(label = _taglabel, tag = _taglabel, hint = 'Z:\\实验数据\\2025\\10月\\10.9data\\target.tif')
+                    _taglabel = '初始相图'
+                    dpg.add_input_text(label = _taglabel, tag = _taglabel, hint = 'Z:\\实验数据\\2025\\10月\\10.9data\\0_10241024.bmp')
+                    _taglabel = '畸变矫正相图'
+                    dpg.add_input_text(label = _taglabel, tag = _taglabel, hint = 'Z:\\实验数据\\2025\\10月\\10.9data\\correction.bmp')
+                    _txtFld = dpg.add_input_text(label = '匈牙利重排执行序列', tag='hungary_rearr_predicates_seq',width = 100, default_value = '10')
                     with dpg.tooltip(dpg.last_item(), **ttpkwargs): dpg.add_text('只能输入 1 和 0 的序列， 1/0 表示是/否执行重排，序列遍历结束后从头开始循环') 
                     with dpg.item_handler_registry() as _ihrUpdateRearrSeqOnLeave:
-                        def _update_rearr_seq_on_leave(*cbargs):
-                            s = dpg.get_value('rearr_predicates_seq')
-                            if (not set(s)<={'0','1'}) or s=='': # 序列只能包含 0 和 1， 且序列不能为空
-                                push_log('重排执行序列只能包含 0 和 1（已强制改为 "1"）', is_error=True)
-                                dpg.set_value('rearr_predicates_seq', '1')
-                        dpg.add_item_deactivated_after_edit_handler(callback=_update_rearr_seq_on_leave)
-                    dpg.bind_item_handler_registry('rearr_predicates_seq', _ihrUpdateRearrSeqOnLeave)
+                        dpg.add_item_deactivated_after_edit_handler(callback=lambda *cbargs: rearr_seq_txtfld_autocorrection(_txtFld))
+                    dpg.bind_item_handler_registry(_txtFld, _ihrUpdateRearrSeqOnLeave)
     with dpg.window(label = '设置目标阵列', tag = winTgtArr,
                     pos = (200,200), width = 430, height=430):
         dpg.set_frame_callback(1,lambda: dpg.configure_item(winTgtArr, show=False)) # hide win on 1st frame, not during context creation, otherwise this hidden-by-default window's size won't be remembered by init file

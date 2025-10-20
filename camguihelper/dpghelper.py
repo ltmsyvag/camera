@@ -2,7 +2,7 @@
 """
 dpg 相关的帮助函数, 主要用于个人初始化和 batch processing
 """
-import traceback
+# import traceback
 import platform
 from .core import rgb_opposite, push_exception
 import dearpygui.dearpygui as dpg
@@ -69,7 +69,7 @@ def do_bind_my_global_nosave_theme()->None:
 
 def do_initialize_chinese_fonts(default_fontsize: int=19, 
                     bold_fontsize: int=21, 
-                    large_fontsize: int=30) -> tuple[int, int, int]:
+                    large_fontsize: int=25) -> tuple[int, int, int]:
     """
     设置一些支持中文的字体和字号, 然后全局绑定一个默认中文字体
     （必须放置在 `dpg.create_context()` 之后）
@@ -81,17 +81,17 @@ def do_initialize_chinese_fonts(default_fontsize: int=19,
         返回 tuple (normalFontPath, largeFontPath)
         """
         system = platform.system()
-        if system == "Windows": 
+        if system == 'Windows': 
             return (
-                r"C:/Windows/Fonts/msyh.ttc", # 微软雅黑
-                r"C:/Windows/Fonts/msyhbd.ttc", # 微软雅黑 bold
+                r'C:/Windows/Fonts/msyh.ttc', # 微软雅黑
+                r'C:/Windows/Fonts/msyhbd.ttc', # 微软雅黑 bold
                     ) # 微软雅黑 bold
-        # elif system == "Darwin": return r"/System/Library/Fonts/Supplemental/Arial Unicode.ttf"
-        elif system == "Darwin": return ( # google noto
-            r"/Users/haiteng/Library/Fonts/NotoSansSC-Medium.ttf",
-            r"/Users/haiteng/Library/Fonts/NotoSansSC-Bold.ttf", 
-            ) 
-        else: raise NameError("没有定义本操作系统的中文字体地址")
+        # elif system == 'Darwin': return r'/System/Library/Fonts/Supplemental/Arial Unicode.ttf'
+        elif system == 'Darwin': return ( # google noto
+            r'/Users/haiteng/Library/Fonts/NotoSansSC-Medium.ttf',
+            r'/Users/haiteng/Library/Fonts/NotoSansSC-Bold.ttf', 
+            )
+        else: raise NameError('没有定义本操作系统的中文字体地址')
     normal_font_path, large_font_path = _chinese_font_path()
     bold_font_path = large_font_path
     with dpg.font_registry():
@@ -158,7 +158,7 @@ def do_extend_add_button() -> Callable:
         """
         def wrapper(*args, **kwargs):
             tagBtn = func(*args, **kwargs)
-            if ("width" not in kwargs) and ("height" not in kwargs):
+            if ('width' not in kwargs) and ('height' not in kwargs):
                 with dpg.theme() as theme_no_framepadding:
                     _pad_comfy_x, _pad_comfy_y = 10, 5
                     with dpg.theme_component(dpg.mvButton):
@@ -174,18 +174,18 @@ def do_extend_add_button() -> Callable:
         """
         def wrapper(*args, **kwargs) -> int:
             tagBtn = func(*args, **kwargs)
-            if "user_data" in kwargs:
-                if isinstance(kwargs["user_data"], dict):
-                    _dict = kwargs["user_data"]
-                    if "is on" in _dict:
-                        if _dict["is on"]:
+            if 'user_data' in kwargs:
+                if isinstance(kwargs['user_data'], dict):
+                    _dict = kwargs['user_data']
+                    if 'is on' in _dict:
+                        if _dict['is on']:
                             dpg.bind_item_theme(tagBtn, theme_toggle_on)
-                            if "on label" in _dict:
-                                dpg.set_item_label(tagBtn, _dict["on label"])
+                            if 'on label' in _dict:
+                                dpg.set_item_label(tagBtn, _dict['on label'])
                         else:
                             dpg.bind_item_theme(tagBtn, theme_toggle_off)
-                            if "off label" in _dict:
-                                dpg.set_item_label(tagBtn, _dict["off label"])
+                            if 'off label' in _dict:
+                                dpg.set_item_label(tagBtn, _dict['off label'])
             return tagBtn
         return wrapper # _return_func_if_not_wrapped(func,wrapper)
     dpg.add_button = _decor_bind_comfy_btn_framepadding_wo_widhite_kwargs(dpg.add_button)
@@ -193,45 +193,45 @@ def do_extend_add_button() -> Callable:
 
     def toggle_btn_state_and_disable_items(*items, on_and_enable=True)->Callable:
         """
-        搭配 toggle button 使用的装饰器. 本函数是母函数 initialize_toggle_btn 的返回.
-        也就是说, 如果在一个不用 toggle button 的项目中, initialize_toggle_btn 不会被 call, 
+        搭配 toggle button 使用的装饰器. 本函数是母函数 do_extend_add_button 的返回.
+        也就是说, 如果在一个不用 toggle button 的项目中, do_extend_add_button 不会被 call, 
         那么本函数永远不会被创建. 
         本装饰器用于装饰 toggle button 的 callback. 它的作用包括:
-        1. 根据 user_data 中的 "is on" key 判断 toggle 状态, 从而切换 button 的 on/off theme 和 label
+        1. 根据 user_data 中的 'is on' key 判断 toggle 状态, 从而切换 button 的 on/off theme 和 label
         2. 在 callback 执行失败时, 用 button label 报错
-        3. 在 callback 执行成功后, 修改 user_data["is on"] 所保存的 toggle 状态.
+        3. 在 callback 执行成功后, 修改 user_data['is on'] 所保存的 toggle 状态.
         4. 在 toggle on/off 成功时，enable/disable (若 `on_and_enable=False` 
             则是 disable/enable) 参数 items 中包含的 gui 元素.
         """
         def decor(cb)->None:
             def wrapper(sender, app_data, user_data):
-                assert dpg.get_item_type(sender) == "mvAppItemType::mvButton", "sender must be a button"
-                assert isinstance(user_data, dict) and ("is on" in user_data), "user_data must be a dict with 'is on' key"
-                state = user_data["is on"]
+                assert dpg.get_item_type(sender) == 'mvAppItemType::mvButton', 'sender must be a button'
+                assert isinstance(user_data, dict) and ('is on' in user_data), 'user_data must be a dict with "is on" key'
+                state = user_data['is on']
                 next_state = not state
                 if next_state:
-                    dpg.set_item_label(sender, "开启中…")
+                    dpg.set_item_label(sender, '开启中…')
                 else:
-                    dpg.set_item_label(sender, "关闭中…")
+                    dpg.set_item_label(sender, '关闭中…')
                 try:
                     cb(sender, app_data, user_data)
                     state = not state # flip state
                     for item in items:
                         dpg.configure_item(item, enabled=state if on_and_enable else not state)
                 except Exception:
-                    dpg.set_item_label(sender, "错误!")
+                    dpg.set_item_label(sender, '错误!')
                     push_exception()
                     return
 
                 if state:
                     dpg.bind_item_theme(sender, theme_toggle_on)
-                    label = user_data["on label"] if "on label" in user_data else ""
+                    label = user_data['on label'] if 'on label' in user_data else ''
                     dpg.set_item_label(sender, label)
                 else:
                     dpg.bind_item_theme(sender, theme_toggle_off)
-                    label = user_data["off label"] if "off label" in user_data else ""
+                    label = user_data['off label'] if 'off label' in user_data else ''
                     dpg.set_item_label(sender, label)
-                user_data["is on"] = state
+                user_data['is on'] = state
                 dpg.set_item_user_data(sender, user_data) # store state
             return wrapper
         return decor
