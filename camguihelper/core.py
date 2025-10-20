@@ -1139,8 +1139,9 @@ def listenerf_do_acceptclient_passmasks(
                     push_log('artiq client connected')
                     while not conn.poll(): # 如果 artiq client 断开连接, 则 poll 返回 True, 否则返回 False (假设 artiq client 完全单向静默, 不向 server 发出任何信息. 这部分显然未来需要改进, 考虑 client 发信息的情况)
                         try:
-                            this_frame = frameq.get(timeout = 0.2)
-                        except TimeoutError:
+                            this_frame = frameq.get(timeout = 1.)
+                        except queue.Empty:
+                            print('timeout!')
                             continue
                         dummy_hungary_processing(this_frame, conn)
                 push_log('artiq client disconnected')
