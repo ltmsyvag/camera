@@ -202,6 +202,7 @@ def do_extend_add_button() -> Callable:
         3. 在 callback 执行成功后, 修改 user_data['is on'] 所保存的 toggle 状态.
         4. 在 toggle on/off 成功时，enable/disable (若 `on_and_enable=False` 
             则是 disable/enable) 参数 items 中包含的 gui 元素.
+        5. cb 函数中所有对 user_data dict 的修改, 最终都会自动保存, 不用 explicitly 调用 dpg.set_item_user_data(sender, user_data)
         """
         def decor(cb)->None:
             def wrapper(sender, app_data, user_data):
