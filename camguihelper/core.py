@@ -3,6 +3,7 @@ camgui 相关的帮助函数
 """
 #%%
 camgui_ver = '1.3'
+import matlab.engine
 from multiprocessing.connection import Listener
 import pandas as pd
 from itertools import cycle
@@ -17,6 +18,7 @@ DupeMap = namedtuple(typename='DupeMap', # class for useful dpg items in a dupe 
                             'inputInt',
                             'radioBtn',
                             'cBox'])
+from PIL import Image
 import json
 import traceback
 import multiprocessing
@@ -43,6 +45,8 @@ import uuid
 import spcm
 from AWG_module.no_with_func_test import DDSRampController
 from AWG_module.unified import feed_AWG
+from hungary_module import hungary_frame_to_masks
+
 
 class FrameDeck(list):
     """
@@ -995,7 +999,7 @@ def mt_producerf_polling_do_snag_rearrange_deposit(
     awg_params = collect_awg_params()
     rearr_predicates_gen = make_rearr_predicates_cycle('rearr_predicates_seq')
 
-    hungary_is_on = dpg.get_item_user_data('Hungary toggle')['is on']
+    hungary_is_on = dpg.get_item_user_data('hungary toggle')['is on']
     hungary_rearr_predicates_gen = make_rearr_predicates_cycle('hungary_rearr_predicates_seq')
     while not buffer_for_hungary.empty():
         buffer_for_hungary.get() # 清空匈牙利重排 buffer, 以防上次采集残留数据影响本次采集
@@ -1012,12 +1016,15 @@ def mt_producerf_polling_do_snag_rearrange_deposit(
                 push_log(f"重排前序计算耗时 {time_consumption:.3f} ms")
             else:
                 push_log('跳过重排')
+            local_buffer_for_plotting.put(this_frame)
         elif hungary_is_on:
             if next(hungary_rearr_predicates_gen):
-                buffer_for_hungary.put(this_frame)
+                buffer_for_hungary.put(this_frame) # 本分支中, 匈牙利重排函数处理完成后才会将 frame 放入 plotting buffer
             else:
                 push_log('跳过匈牙利重排')
-        local_buffer_for_plotting.put(this_frame)
+                local_buffer_for_plotting.put(this_frame)
+        else:
+            local_buffer_for_plotting.put(this_frame)
     cam.stop_acquisition()
     cam.set_trigger_mode("int")
     local_buffer_for_plotting.put(None) # poison pill    
@@ -1127,10 +1134,27 @@ def dummy_hungary_processing(frame, conn: multiprocessing.connection.Connection)
     """
     ...
 
+def _test_frame_input(frameq: queue.SimpleQueue = _local_buffer_for_processing) -> None:
+    my_test_frame = tifffile.imread(r'D:\codes\预补偿代码_haiteng\camframe_29moves.tif')
+    frameq.put(my_test_frame)
+
 def listenerf_do_acceptclient_passmasks(
         flag: threading.Event,
-        frameq: queue.SimpleQueue = _local_buffer_for_processing
+        eng: matlab.engine.matlabengine.MatlabEngine | None,
+        frameq: queue.SimpleQueue = _local_buffer_for_processing,
+        frameq2: queue.SimpleQueue = _local_buffer_for_plotting,
         ) -> None:
+    try:
+        arr_tgt = tifffile.imread(dpg.get_value('目标位点图'))
+        arr_correct = np.array(Image.open(dpg.get_value('畸变矫正相图')))
+        arr_origin = np.array(Image.open(dpg.get_value('初始相图')))
+        # print(arr_tgt)
+        # print(arr_correct)
+        # print(arr_origin)
+    except (ValueError, FileNotFoundError):
+        push_exception()
+        raise UserWarning
+
     while flag.is_set():
         with Listener(address= ('localhost', 1888)) as listener:
             listener._listener._socket.settimeout(0.2)
@@ -1141,9 +1165,19 @@ def listenerf_do_acceptclient_passmasks(
                         try:
                             this_frame = frameq.get(timeout = 1.)
                         except queue.Empty:
-                            print('timeout!')
                             continue
-                        dummy_hungary_processing(this_frame, conn)
+                        # 行为: 如果用 python 转换 masks, 则 mask 直接通过 conn 传给 atq client, lst_masks 为 None
+                        #      如果用 matlab, 则 lst_masks 为相图列表, 需要后续逐张传给 atq client
+                        lst_masks, n_masks, time_hungary, time_mask_conv = hungary_frame_to_masks(
+                            this_frame, arr_tgt, arr_correct, arr_origin, conn, eng)
+                        # print('hungary done')
+                        push_log(f'匈牙利计算耗时 {time_hungary:.3f} 秒')
+                        push_log(f'相图转换耗时 {time_mask_conv:.3f} 秒')
+                        if eng:
+                            conn.send(n_masks)
+                            for this_mask in lst_masks:
+                                conn.send(this_mask)
+                        frameq2.put(this_frame)
                 push_log('artiq client disconnected')
             except TimeoutError:
                 continue

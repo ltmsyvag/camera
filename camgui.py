@@ -14,6 +14,8 @@ from camguihelper import (
     listenerf_do_acceptclient_passmasks, push_exception, push_log, save_camgui_json_to_savetree, camgui_ver)
 from pylablib.devices import DCAM
 if __name__ == '__main__':
+    from hungary_module import hungary_frame_to_masks
+    import matlab.engine
     import numpy as np
     from itertools import cycle
     import json
@@ -24,7 +26,7 @@ if __name__ == '__main__':
     import threading
     import time
     import tifffile
-    from camguihelper.core import _log
+    from camguihelper.core import _log, _test_frame_input
     from camguihelper.utils import mkdir_session_frames, session_frames_root, camgui_params_root, find_newest_daypath_in_save_tree
     from camguihelper.dpghelper import (
         do_bind_my_default_global_theme,
@@ -523,41 +525,56 @@ repo: https://github.com/ltmsyvag/camera
                             'off label' : '匈牙利重排已关闭',
                             'on label' : '匈牙利重排待命中',
                             'listener thread flag' : threading.Event(),
+                            'matlab eng' : None,
                         }
                             )
                     dpg.bind_item_font(togHungary, large_font)
-                    @toggle_state_and_enable(grpAwg, on_and_enable=False)
+                    @toggle_state_and_enable(grpAwg, 'hungary params' ,on_and_enable=False)
                     def _hungary_toggle_cb(_,__,user_data):
                         state = user_data['is on']
                         next_state = not state
                         flag = user_data['listener thread flag']
+                        use_matlab_wgs = dpg.get_value(cboxMatlab)
                         if next_state:
+                            if use_matlab_wgs:
+                                eng = matlab.engine.start_matlab()
+                                eng.addpath('hungary_module')
+                                user_data['matlab eng'] = eng
+                            else:
+                                eng = user_data['matlab eng'] = None
                             t_listener = threading.Thread(
                                 target = listenerf_do_acceptclient_passmasks,
-                                args = (flag,))
+                                args = (flag, eng))
                             user_data['listner thread'] = t_listener
                             flag.set()
                             t_listener.start()
                         else:
+                            eng = user_data['matlab eng']
+                            if eng:
+                                eng.exit()
+                                user_data['matlab eng'] = None
                             t_listener = user_data['listner thread']
                             flag.clear()
                             t_listener.join()
                     dpg.set_item_callback(togHungary, _hungary_toggle_cb)
+                    dpg.add_button(label = 'fake snapshot', callback= lambda *cbargs: _test_frame_input())
                     dpg.add_separator()
-                    _taglabel = '目标位点图'
-                    _pStr = r'D:\codes\预补偿代码_haiteng\target_arr.tif'
-                    dpg.add_input_text(label = _taglabel, tag = _taglabel, hint = _pStr, default_value= _pStr)
-                    _taglabel = '初始相图'
-                    _pStr = r'Z:\实验数据\2025\10月\10.9data\0_10241024.bmp'
-                    dpg.add_input_text(label = _taglabel, tag = _taglabel, hint = _pStr, default_value= _pStr)
-                    _taglabel = '畸变矫正相图'
-                    _pStr = r'Z:\实验数据\2025\10月\10.9data\correction.bmp'
-                    dpg.add_input_text(label = _taglabel, tag = _taglabel, hint = _pStr, default_value= _pStr)
-                    _txtFld = dpg.add_input_text(label = '匈牙利重排执行序列', tag='hungary_rearr_predicates_seq',width = 100, default_value = '10')
-                    with dpg.tooltip(dpg.last_item(), **ttpkwargs): dpg.add_text('只能输入 1 和 0 的序列， 1/0 表示是/否执行重排，序列遍历结束后从头开始循环') 
-                    with dpg.item_handler_registry() as _ihrUpdateRearrSeqOnLeave:
-                        dpg.add_item_deactivated_after_edit_handler(callback=lambda *cbargs: rearr_seq_txtfld_autocorrection(_txtFld))
-                    dpg.bind_item_handler_registry(_txtFld, _ihrUpdateRearrSeqOnLeave)
+                    with dpg.group(tag = 'hungary params'):
+                        cboxMatlab = dpg.add_checkbox(label = 'matlab WGS')
+                        _taglabel = '目标位点图'
+                        _pStr = r'D:\codes\预补偿代码_haiteng\target_arr.tif'
+                        dpg.add_input_text(label = _taglabel, tag = _taglabel, hint = _pStr, default_value= _pStr)
+                        _taglabel = '初始相图'
+                        _pStr = r'Z:\实验数据\2025\10月\10.9data\0_10241024.bmp'
+                        dpg.add_input_text(label = _taglabel, tag = _taglabel, hint = _pStr, default_value= _pStr)
+                        _taglabel = '畸变矫正相图'
+                        _pStr = r'Z:\实验数据\2025\10月\10.9data\correction.bmp'
+                        dpg.add_input_text(label = _taglabel, tag = _taglabel, hint = _pStr, default_value= _pStr)
+                        _txtFld = dpg.add_input_text(label = '匈牙利重排执行序列', tag='hungary_rearr_predicates_seq',width = 100, default_value = '10')
+                        with dpg.tooltip(dpg.last_item(), **ttpkwargs): dpg.add_text('只能输入 1 和 0 的序列， 1/0 表示是/否执行重排，序列遍历结束后从头开始循环') 
+                        with dpg.item_handler_registry() as _ihrUpdateRearrSeqOnLeave:
+                            dpg.add_item_deactivated_after_edit_handler(callback=lambda *cbargs: rearr_seq_txtfld_autocorrection(_txtFld))
+                        dpg.bind_item_handler_registry(_txtFld, _ihrUpdateRearrSeqOnLeave)
     with dpg.window(label = '设置目标阵列', tag = winTgtArr,
                     pos = (200,200), width = 430, height=430):
         dpg.set_frame_callback(1,lambda: dpg.configure_item(winTgtArr, show=False)) # hide win on 1st frame, not during context creation, otherwise this hidden-by-default window's size won't be remembered by init file
