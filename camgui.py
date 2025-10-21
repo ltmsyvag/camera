@@ -167,7 +167,8 @@ repo: https://github.com/ltmsyvag/camera
                 @toggle_state_and_enable(
                         'expo and roi fields', togCam, mItemLoadJson,
                         'awg panel', 'hungary panel',
-                        'target array binary text input', menuConcurrency,
+                        'target array binary text input', 
+                        # menuConcurrency,
                         on_and_enable= False)
                 def _toggle_acq_cb_(sender, _, user_data):
                     state = user_data['is on']
@@ -544,11 +545,14 @@ repo: https://github.com/ltmsyvag/camera
                     dpg.set_item_callback(togHungary, _hungary_toggle_cb)
                     dpg.add_separator()
                     _taglabel = '目标位点图'
-                    dpg.add_input_text(label = _taglabel, tag = _taglabel, hint = 'Z:\\实验数据\\2025\\10月\\10.9data\\target.tif')
+                    _pStr = r'D:\codes\预补偿代码_haiteng\target_arr.tif'
+                    dpg.add_input_text(label = _taglabel, tag = _taglabel, hint = _pStr, default_value= _pStr)
                     _taglabel = '初始相图'
-                    dpg.add_input_text(label = _taglabel, tag = _taglabel, hint = 'Z:\\实验数据\\2025\\10月\\10.9data\\0_10241024.bmp')
+                    _pStr = r'Z:\实验数据\2025\10月\10.9data\0_10241024.bmp'
+                    dpg.add_input_text(label = _taglabel, tag = _taglabel, hint = _pStr, default_value= _pStr)
                     _taglabel = '畸变矫正相图'
-                    dpg.add_input_text(label = _taglabel, tag = _taglabel, hint = 'Z:\\实验数据\\2025\\10月\\10.9data\\correction.bmp')
+                    _pStr = r'Z:\实验数据\2025\10月\10.9data\correction.bmp'
+                    dpg.add_input_text(label = _taglabel, tag = _taglabel, hint = _pStr, default_value= _pStr)
                     _txtFld = dpg.add_input_text(label = '匈牙利重排执行序列', tag='hungary_rearr_predicates_seq',width = 100, default_value = '10')
                     with dpg.tooltip(dpg.last_item(), **ttpkwargs): dpg.add_text('只能输入 1 和 0 的序列， 1/0 表示是/否执行重排，序列遍历结束后从头开始循环') 
                     with dpg.item_handler_registry() as _ihrUpdateRearrSeqOnLeave:
