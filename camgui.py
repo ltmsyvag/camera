@@ -155,7 +155,7 @@ repo: https://github.com/ltmsyvag/camera
                     else:
                         time.sleep(0.5)
 
-                dpg.set_item_callback(togCam,_cam_toggle_cb_)
+                dpg.set_item_callback(togCam, _cam_toggle_cb_)
                 #===============================================================
                 togAcq = dpg.add_button(tag="acquisition toggle", enabled=False,
                     width=_wid, height=_hi, user_data={
@@ -263,90 +263,53 @@ repo: https://github.com/ltmsyvag/camera
                         "target array binary text input", menuConcurrency,
                         on_and_enable= False)
                 def _dummy_toggle_acq_cb(sender, _ , user_data):
-                    from camguihelper.core import (
-                        _dummy_st_workerf_flagged_do_all,
-                        _dummy_mt_producerf_polling_do_snag_rearrange_deposit,
-                        _dummy_mp_producerf_polling_do_snag_rearrange_send,
-                        )
                     state = user_data["is on"]
                     next_state = not state
                     flag = user_data["acq thread flag"]
+                    def push_stuff(flag):
+                        while flag.is_set():
+                            push_log('state is on')
+                            time.sleep(1)
+                    def switch_ROIs(cam, frame_deck):
+                        hstart, hwid, *_ = dpg.get_value('h start & h length 1')
+                        vstart, vwid, *_ = dpg.get_value('v start & v length 1')
+                        hbin, vbin, *_ = dpg.get_value('h binning & v binning 1')
+                        roiparams1 = hstart, hstart+hwid, vstart, vstart+vwid, hbin, vbin 
+                        hstart, hwid, *_ = dpg.get_value('h start & h length 2')
+                        vstart, vwid, *_ = dpg.get_value('v start & v length 2')
+                        hbin, vbin, *_ = dpg.get_value('h binning & v binning 2')
+                        roiparams2 = hstart, hstart+hwid, vstart, vstart+vwid, hbin, vbin 
+                        # cam.set_roi(hstart, hstart+hwid, vstart, vstart+vwid, hbin, vbin)
+                        cycle_kw = cycle(['MOT', 'array'])
+                        cycle_rois = cycle([roiparams1, roiparams2])
+                        cycle_expos_in_ms = cycle([dpg.get_value('exposure field 1'), dpg.get_value('exposure field 2')])
+                        lbound = 3e9
+                        while flag.is_set():
+                            kw = next(cycle_kw)
+                            cam.set_exposure(next(cycle_expos_in_ms)*1e-3)
+                            cam.set_roi(*next(cycle_rois))
+                            this_frame = cam.snap()
+                            this_fframe = this_frame.astype(float)
+                            while (this_fframe.sum()<lbound) and (flag.is_set()) and (kw == 'MOT'):
+                                this_frame = cam.snap()
+                                this_fframe = this_frame.astype(float)
+                            frame_deck._append_save_plot(this_frame)
+                            push_log(str(this_fframe.sum()))
+                            time.sleep(1)
                     if next_state:
-                        str_json_saved = save_camgui_json_to_savetree()
-                        str_json_displayed =  str_json_saved[:-5] + '已保存'
-                        dpg.set_value(labelJson, str_json_displayed)
+                        # t_do_loop = threading.Thread(target = push_stuff, args = (flag,))
+                        t_do_loop = threading.Thread(target = switch_ROIs, args = (cam, frame_deck))
+                        user_data['loop thread'] = t_do_loop
+                        flag.set()
+                        t_do_loop.start()
                     else:
-                        str_json_displayed = dpg.get_value(labelJson)
-                        json_num = int(str_json_displayed[2:][:-3])
-                        str_json_displayed = 'CA' + str(json_num+1)
-                        dpg.set_value(labelJson, str_json_displayed)
-                    if dpg.get_value(mItemSingleThread):
-                        if next_state:
-                            t = threading.Thread(
-                                target=_dummy_st_workerf_flagged_do_all, args=(flag, frame_deck))
-                            user_data["thread1"] = t
-                            flag.set()
-                            t.start()
-                        else:
-                            t = user_data["thread1"]
-                            flag.clear()
-                            t.join()
-                            user_data["thread1"] = None
-                    elif dpg.get_value(mItemDualThreads):
-                        if next_state:
-                            t_producer = threading.Thread(target=_dummy_mt_producerf_polling_do_snag_rearrange_deposit, args=(flag,))
-                            t_consumer = threading.Thread(target=consumerf_local_buffer, args=(frame_deck,))
-                            user_data["thread1"] = t_producer
-                            user_data["thread2"] = t_consumer
-                            flag.set()
-                            t_producer.start()
-                            t_consumer.start()
-                        else:
-                            t_producer = user_data["thread1"]
-                            t_consumer = user_data["thread2"]
-                            flag.clear()
-                            t_producer.join()
-                            t_consumer.join()
-                            user_data["thread1"] = None
-                            user_data["thread2"] = None
-                    else: # dual processes
-                        if next_state:
-                            conn_sig_main, conn_sig_child = multiprocessing.Pipe()
-                            conn_data_main, conn_data_child = multiprocessing.Pipe()
-                            conn_debug_main, conn_debug_child = multiprocessing.Pipe()
-                            p_producer = multiprocessing.Process(
-                                target=_dummy_mp_producerf_polling_do_snag_rearrange_send,
-                                args=(conn_sig_child, 
-                                      conn_data_child,
-                                      conn_debug_child,
-                                      _mp_dummy_remote_buffer)
-                                )
-                            t_passer = threading.Thread(
-                                target=mp_passerf,
-                                args= (conn_data_main,))
-                            t_consumer = threading.Thread(
-                                target=consumerf_local_buffer,
-                                args=(frame_deck,))
-                            user_data["signal connection"] = conn_sig_main # 投毒通道
-                            user_data["process1"] = p_producer
-                            user_data["thread1"] = t_passer
-                            user_data["thread2"] = t_consumer
-                            p_producer.start()
-                            t_passer.start()
-                            t_consumer.start()
-                        else:
-                            conn_sig_main = user_data["signal connection"] # 投毒通道
-                            p_producer = user_data["process1"]
-                            t_passer = user_data["thread1"]
-                            t_consumer = user_data["thread2"]
-                            conn_sig_main.send(None) # 投毒
-                            conn_sig_main.close()
-                            p_producer.join()
-                            t_passer.join()
-                            t_consumer.join()
+                        t_do_loop = user_data['loop thread']
+                        flag.clear()
+                        t_do_loop.join()
+                        
 
                 dpg.bind_item_font(togAcq, large_font)
-                dpg.set_item_callback(togAcq, _toggle_acq_cb_)
+                dpg.set_item_callback(togAcq, _dummy_toggle_acq_cb)
                 #==============================
                 with dpg.child_window(height=122,no_scrollbar=True) as _cw:
                     with dpg.group(horizontal=True):
@@ -386,33 +349,56 @@ repo: https://github.com/ltmsyvag/camera
                 dpg.bind_item_theme(_cw, _thmSesBG)
                 #====================================
                 with dpg.group(tag = "expo and roi fields", enabled=False):
-                    dpg.add_text("exposure time (ms):")
-                    fldExposure = dpg.add_input_float(tag="exposure field",
+                    dpg.add_separator(label="ROI 1")
+                    dpg.add_text("exposure time 1 (ms):")
+                    fldExposure = dpg.add_input_float(tag="exposure field 1",
                         width = 120, step=0, format="%.4f",
                         default_value= 100)
-                    def _set_cam_exposure(_, app_data, __): # the app_data in this case is the same as dpg.get_value(fldExposure)
-                        time_in_ms = app_data
-                        cam.set_exposure(time_in_ms*1e-3)
-                    dpg.set_item_callback(fldExposure, _set_cam_exposure)
-                    with dpg.item_handler_registry() as _ihrUpdateFldExposureOnLeave:
-                        def _cam_updates_fldExposure(*cbargs):
-                            cam_internal_expo_in_ms = cam.cav["exposure_time"] * 1e3
-                            dpg.set_value(fldExposure, cam_internal_expo_in_ms)
-                        dpg.add_item_deactivated_after_edit_handler(callback= _cam_updates_fldExposure)
-                    dpg.bind_item_handler_registry(fldExposure, _ihrUpdateFldExposureOnLeave)
+                    # dpg.add_text("exposure time (ms):")
+                    # fldExposure = dpg.add_input_float(tag="exposure field",
+                    #     width = 120, step=0, format="%.4f",
+                    #     default_value= 100)
+                    # def _set_cam_exposure(_, app_data, __): # the app_data in this case is the same as dpg.get_value(fldExposure)
+                    #     time_in_ms = app_data
+                    #     cam.set_exposure(time_in_ms*1e-3)
+                    # dpg.set_item_callback(fldExposure, _set_cam_exposure)
+                    # with dpg.item_handler_registry() as _ihrUpdateFldExposureOnLeave:
+                    #     def _cam_updates_fldExposure(*cbargs):
+                    #         cam_internal_expo_in_ms = cam.cav["exposure_time"] * 1e3
+                    #         dpg.set_value(fldExposure, cam_internal_expo_in_ms)
+                    #     dpg.add_item_deactivated_after_edit_handler(callback= _cam_updates_fldExposure)
+                    # dpg.bind_item_handler_registry(fldExposure, _ihrUpdateFldExposureOnLeave)
                     #==下面的 6 roi fields 由于在 cam 中必须同时 update, 因此其共用一个 callback. 我们将相关 field items 设置代码放在一个区块内====
-                    dpg.add_spacer(height=10)
-                    dpg.add_separator(label="ROI")
-                    with dpg.tooltip(dpg.last_item(), **ttpkwargs): # type: ignore
+                    # dpg.add_spacer(height=10)
+                    with dpg.tooltip(dpg.last_item()):
                             dpg.add_text("max h 4096, max v 2304")
-                    _str = 'h start & h length:'
+                    _str = 'h start & h length 1'
                     dpg.add_text(_str)
                     _indent = 20
-                    fldsROIh = dpg.add_input_intx(tag = _str,size=2, indent= _indent,width=100, default_value=[1352, 240,0,0])
-                    _str = 'v start & v length:'
+                    fldsROIh = dpg.add_input_intx(tag = _str,size=2, indent= _indent,width=100, default_value=[1768, 280,0,0])
+                    _str = 'v start & v length 1'
                     dpg.add_text(_str)
-                    fldsROIv = dpg.add_input_intx(tag = _str, size=2, indent = _indent ,width=dpg.get_item_width(fldsROIh), default_value=[948,240,0,0])
-                    _str = 'h binning & v binning'
+                    fldsROIv = dpg.add_input_intx(tag = _str, size=2, indent = _indent ,width=dpg.get_item_width(fldsROIh), default_value=[843,280,0,0])
+                    _str = 'h binning & v binning 1'
+                    dpg.add_text(_str)
+                    fldsBinning = dpg.add_input_intx(tag = _str, size=2, indent = _indent ,width=dpg.get_item_width(fldsROIh), default_value=[1,1,0,0])
+
+                    dpg.add_separator(label="ROI 2")
+                    dpg.add_text("exposure time 2 (ms):")
+                    fldExposure = dpg.add_input_float(tag="exposure field 2",
+                        width = 120, step=0, format="%.4f",
+                        default_value= 100)
+                    # dpg.add_separator(label="ROI 2")
+                    with dpg.tooltip(dpg.last_item()):
+                            dpg.add_text("max h 4096, max v 2304")
+                    _str = 'h start & h length 2'
+                    dpg.add_text(_str)
+                    _indent = 20
+                    fldsROIh = dpg.add_input_intx(tag = _str,size=2, indent= _indent,width=100, default_value=[1484, 280,0,0])
+                    _str = 'v start & v length 2'
+                    dpg.add_text(_str)
+                    fldsROIv = dpg.add_input_intx(tag = _str, size=2, indent = _indent ,width=dpg.get_item_width(fldsROIh), default_value=[543,280,0,0])
+                    _str = 'h binning & v binning 2'
                     dpg.add_text(_str)
                     fldsBinning = dpg.add_input_intx(tag = _str, size=2, indent = _indent ,width=dpg.get_item_width(fldsROIh), default_value=[1,1,0,0])
                     def do_set_cam_roi_using_6fields_roi():
@@ -425,11 +411,11 @@ repo: https://github.com/ltmsyvag/camera
                         dpg.set_value(fldsROIh,[hstart, hend-hstart,0,0])
                         dpg.set_value(fldsROIv,[vstart, vend-vstart,0,0])
                         dpg.set_value(fldsBinning,[hbin, vbin,0,0])
-                    with dpg.item_handler_registry(tag="on leaving 6 ROI fields") as _irhUpdate6FlsOnLeave:
-                        dpg.add_item_deactivated_after_edit_handler(callback=do_set_6fields_roi_using_cam_roi)
-                    for _item in [fldsROIh, fldsROIv, fldsBinning]:
-                        dpg.set_item_callback(_item, do_set_cam_roi_using_6fields_roi)
-                        dpg.bind_item_handler_registry(_item, _irhUpdate6FlsOnLeave)
+                    # with dpg.item_handler_registry(tag="on leaving 6 ROI fields") as _irhUpdate6FlsOnLeave:
+                    #     dpg.add_item_deactivated_after_edit_handler(callback=do_set_6fields_roi_using_cam_roi)
+                    # for _item in [fldsROIh, fldsROIv, fldsBinning]:
+                    #     dpg.set_item_callback(_item, do_set_cam_roi_using_6fields_roi)
+                    #     dpg.bind_item_handler_registry(_item, _irhUpdate6FlsOnLeave)
                 dpg.add_separator(label="log")
                 winLog = dpg.add_child_window(tag = "log window")
                 with dpg.theme() as _thmBlackBG:
